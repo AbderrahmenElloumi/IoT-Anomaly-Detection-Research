@@ -1,0 +1,19 @@
+# Resource caps for the Part B pipeline runs, layered over FactoryPulse's
+# compose.yaml with COMPOSE_FILE. Keeps the laptop at low-to-medium load.
+# Values are recorded in the run log of every seed.
+services:
+  kafka:
+    cpus: 2
+    mem_limit: 1536m
+  minio:
+    cpus: 2
+    mem_limit: 1g
+  producer:
+    cpus: 2
+    mem_limit: 1g
+  streamer:
+    cpus: 4
+    mem_limit: 3g
+  batch-ingest:
+    cpus: 4
+    mem_limit: 3g

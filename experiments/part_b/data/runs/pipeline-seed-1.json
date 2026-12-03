@@ -1,0 +1,13 @@
+{
+  "seed": 1,
+  "events": 400000,
+  "simulator_args": "--seed 1 --records-per-day 400000 --anomaly-rate 0.0015 --spike-fraction 0.3333 --subtle-drift-fraction 0.3333",
+  "factorypulse_commit": "58ea940021b006b47752f58400db69f3aacc0c4d",
+  "factorypulse_branch": "research",
+  "producer_image": "sha256:3618ffdf5f64fce09f5e86b8c97bcb276e696c5ebd08e5f80c8ae57afc86f67a",
+  "spark_image": "sha256:e391639e2cf716c3393f807769b653187d4e8515bca63c40945f2d28f338a811",
+  "experiment_image": "sha256:c65d0fe8f33b58fe1a82d859a67c0afa54e4acc260899947c563dbf47d9f39b0",
+  "seconds": {"produce": 33, "stream_until_drained": 34, "batch": 38},
+  "resource_caps": "compose.limits.yaml; lake_tool container 1 CPU, 1 GB",
+  "finished_utc": "2026-11-15T08:57:57Z"
+}

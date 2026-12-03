@@ -1,0 +1,49 @@
+{
+  "environment": {
+    "python": "3.11.18",
+    "numpy": "2.1.3",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.5.2",
+    "torch": "2.5.1+cpu",
+    "torch_threads": 1,
+    "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "machine": "x86_64"
+  },
+  "hardware": {
+    "cpu_model": [
+      "13th Gen Intel(R) Core(TM) i7-13650HX"
+    ],
+    "vm_mem_total_kb": 12098116,
+    "os_cpu_count": 20,
+    "cgroup_cpu.max": "200000 100000",
+    "cgroup_memory.max": "2147483648"
+  },
+  "host": "13th Gen Intel(R) Core(TM) i7-13650HX; 14 cores, 20 logical; 23.7 GB RAM; Windows 11 Pro 10.0.26200; Docker Desktop on WSL2",
+  "chosen": {
+    "length": 40,
+    "methods": {
+      "Z-score": {
+        "structural": "mean",
+        "cutoff": 2.0
+      },
+      "Isolation Forest": {
+        "structural": "50",
+        "cutoff": 0.01
+      },
+      "Autoencoder": {
+        "structural": "2",
+        "cutoff": 99.0
+      }
+    }
+  },
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "batch": 1000,
+  "warmup": 1,
+  "repeats": 10,
+  "checks": "scores and flags identical to detectors.py for every model",
+  "runtime_seconds": 26.7
+}

@@ -1,0 +1,70 @@
+{
+  "environment": {
+    "python": "3.11.18",
+    "numpy": "2.1.3",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.5.2",
+    "torch": "2.5.1+cpu",
+    "torch_threads": 1,
+    "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "machine": "x86_64"
+  },
+  "chosen": {
+    "length": 40,
+    "methods": {
+      "Z-score": {
+        "structural": "mean",
+        "cutoff": 2.0
+      },
+      "Isolation Forest": {
+        "structural": "50",
+        "cutoff": 0.01
+      },
+      "Autoencoder": {
+        "structural": "2",
+        "cutoff": 99.0
+      }
+    }
+  },
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "runtime_seconds": 10.5,
+  "notes": {
+    "0": {
+      "test_windows": 986,
+      "test_per_kind": {
+        "normal": 878,
+        "subtle_drift": 49,
+        "strong_drift": 34,
+        "spike": 24,
+        "mixed": 1
+      },
+      "anomalies_crossing_val_test": 0
+    },
+    "1": {
+      "test_windows": 978,
+      "test_per_kind": {
+        "normal": 894,
+        "strong_drift": 34,
+        "subtle_drift": 31,
+        "spike": 16,
+        "mixed": 3
+      },
+      "anomalies_crossing_val_test": 0
+    },
+    "2": {
+      "test_windows": 984,
+      "test_per_kind": {
+        "normal": 879,
+        "subtle_drift": 51,
+        "strong_drift": 35,
+        "spike": 18,
+        "mixed": 1
+      },
+      "anomalies_crossing_val_test": 0
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "note": "Captured on 2026-11-15 after the pipeline runs of seeds 0, 1 and 2, on the same Docker Desktop host with no setting changed. The run records (lake-seed-*.json) were written before lake_tool.py recorded these fields.",
+  "environment": {
+    "python": "3.11.18",
+    "deltalake": "0.22.3",
+    "pyarrow": "18.1.0",
+    "pandas": "2.2.3",
+    "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "processor": ""
+  },
+  "container_limits": {
+    "streamer and batch-ingest (Spark local[*])": "4 CPUs, 3 GB",
+    "kafka": "2 CPUs, 1.5 GB",
+    "minio": "2 CPUs, 1 GB",
+    "producer": "2 CPUs, 1 GB",
+    "lake_tool.py": "1 CPU, 1 GB"
+  }
+}

@@ -1,0 +1,19 @@
+method,setting,kind,recall_mean,recall_sd
+Autoencoder,chosen,spike,1.0,0.0
+Autoencoder,chosen,strong_drift,0.9705882352941176,0.05094267081084941
+Autoencoder,chosen,subtle_drift,0.026677337601707336,0.023117109863561337
+Autoencoder,default,spike,1.0,0.0
+Autoencoder,default,strong_drift,0.9803921568627451,0.0339617805405663
+Autoencoder,default,subtle_drift,0.2360212902365247,0.0957658527194559
+Isolation Forest,chosen,spike,1.0,0.0
+Isolation Forest,chosen,strong_drift,0.9901960784313726,0.016980890270283114
+Isolation Forest,chosen,subtle_drift,0.05703786891100523,0.03576511974279618
+Isolation Forest,default,spike,1.0,0.0
+Isolation Forest,default,strong_drift,0.9901960784313726,0.016980890270283114
+Isolation Forest,default,subtle_drift,0.2268993618952957,0.05871647866688557
+Z-score,chosen,spike,1.0,0.0
+Z-score,chosen,strong_drift,0.9803921568627451,0.0339617805405663
+Z-score,chosen,subtle_drift,0.0,0.0
+Z-score,default,spike,1.0,0.0
+Z-score,default,strong_drift,0.9901960784313726,0.016980890270283114
+Z-score,default,subtle_drift,0.10575412960883275,0.014471993028556616

@@ -1,0 +1,17 @@
+{
+  "length": 40,
+  "methods": {
+    "Z-score": {
+      "structural": "mean",
+      "cutoff": 2.0
+    },
+    "Isolation Forest": {
+      "structural": "50",
+      "cutoff": 0.1
+    },
+    "Autoencoder": {
+      "structural": "3",
+      "cutoff": 90.0
+    }
+  }
+}

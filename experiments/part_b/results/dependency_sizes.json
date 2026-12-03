@@ -1,0 +1,143 @@
+{
+  "python": "3.11.18",
+  "methods": {
+    "Z-score": {
+      "imports": [
+        "numpy",
+        "scikit-learn"
+      ],
+      "installed_closure": [
+        "cloudpickle",
+        "joblib",
+        "numpy",
+        "scikit-learn",
+        "scipy",
+        "threadpoolctl"
+      ],
+      "installed_bytes": 283929046
+    },
+    "Isolation Forest": {
+      "imports": [
+        "numpy",
+        "scikit-learn"
+      ],
+      "installed_closure": [
+        "cloudpickle",
+        "joblib",
+        "numpy",
+        "scikit-learn",
+        "scipy",
+        "threadpoolctl"
+      ],
+      "installed_bytes": 283929046
+    },
+    "Autoencoder": {
+      "imports": [
+        "numpy",
+        "scikit-learn",
+        "torch"
+      ],
+      "installed_closure": [
+        "cloudpickle",
+        "filelock",
+        "fsspec",
+        "jinja2",
+        "joblib",
+        "markupsafe",
+        "mpmath",
+        "networkx",
+        "numpy",
+        "scikit-learn",
+        "scipy",
+        "setuptools",
+        "sympy",
+        "threadpoolctl",
+        "torch",
+        "typing-extensions"
+      ],
+      "installed_bytes": 1088799803
+    }
+  },
+  "distributions": {
+    "cloudpickle": {
+      "version": "3.1.2",
+      "requires_python": ">=3.8",
+      "installed_bytes": 129710
+    },
+    "joblib": {
+      "version": "1.6.0",
+      "requires_python": ">=3.10",
+      "installed_bytes": 2081644
+    },
+    "numpy": {
+      "version": "2.1.3",
+      "requires_python": ">=3.10",
+      "installed_bytes": 69629002
+    },
+    "scikit-learn": {
+      "version": "1.5.2",
+      "requires_python": ">=3.9",
+      "installed_bytes": 56409064
+    },
+    "scipy": {
+      "version": "1.14.1",
+      "requires_python": ">=3.10",
+      "installed_bytes": 155471810
+    },
+    "threadpoolctl": {
+      "version": "3.8.0",
+      "requires_python": ">=3.10",
+      "installed_bytes": 207816
+    },
+    "filelock": {
+      "version": "4.2.10",
+      "requires_python": ">=3.11",
+      "installed_bytes": 1771466
+    },
+    "fsspec": {
+      "version": "2026.9.0",
+      "requires_python": ">=3.10",
+      "installed_bytes": 1952227
+    },
+    "jinja2": {
+      "version": "3.1.6",
+      "requires_python": ">=3.7",
+      "installed_bytes": 1214536
+    },
+    "markupsafe": {
+      "version": "3.0.4",
+      "requires_python": ">=3.9",
+      "installed_bytes": 93892
+    },
+    "mpmath": {
+      "version": "1.3.0",
+      "requires_python": null,
+      "installed_bytes": 4866850
+    },
+    "networkx": {
+      "version": "3.6.1",
+      "requires_python": "!=3.14.1,>=3.11",
+      "installed_bytes": 16573460
+    },
+    "setuptools": {
+      "version": "79.0.1",
+      "requires_python": ">=3.9",
+      "installed_bytes": 3539599
+    },
+    "sympy": {
+      "version": "1.13.1",
+      "requires_python": ">=3.8",
+      "installed_bytes": 73997011
+    },
+    "torch": {
+      "version": "2.5.1+cpu",
+      "requires_python": ">=3.8.0",
+      "installed_bytes": 700496134
+    },
+    "typing-extensions": {
+      "version": "4.16.0",
+      "requires_python": ">=3.9",
+      "installed_bytes": 365582
+    }
+  }
+}

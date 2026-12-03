@@ -1,0 +1,51 @@
+{
+  "seed": 2,
+  "simulator_run_id": [
+    "seed2-n400000-05f9fbfe"
+  ],
+  "delta_table": "s3://factorypulse/delta/raw_sensor_events",
+  "delta_version": 1,
+  "delta_history": [
+    {
+      "version": 1,
+      "timestamp": 1794733183392,
+      "operation": "MERGE"
+    },
+    {
+      "version": 0,
+      "timestamp": 1794733140615,
+      "operation": "STREAMING UPDATE"
+    }
+  ],
+  "files": {
+    "events": "events-seed-2.parquet",
+    "labels": "labels-seed-2-n400000.jsonl"
+  },
+  "checks": {
+    "rows_expected": 400000,
+    "rows_in_table": 400000,
+    "rows_invalid_table": 0,
+    "event_ids_unique": true,
+    "labels": 17715,
+    "labels_unique_event_ids": true,
+    "labels_all_in_table": true,
+    "labels_equal_critical_events": true,
+    "anomalies_per_kind": {
+      "spike": 206,
+      "strong_drift": 191,
+      "subtle_drift": 191
+    },
+    "labelled_events_per_kind": {
+      "subtle_drift": 11547,
+      "strong_drift": 5962,
+      "spike": 206
+    }
+  },
+  "checks_passed": true,
+  "environment": {
+    "python": "3.11.18",
+    "deltalake": "0.22.3",
+    "pyarrow": "18.1.0",
+    "pandas": "2.2.3"
+  }
+}

@@ -1,0 +1,38 @@
+seed 0 length 10 temperature done
+seed 0 length 10 vibration done
+seed 0 length 20 temperature done
+seed 0 length 20 vibration done
+seed 0 length 40 temperature done
+seed 0 length 40 vibration done
+seed 1 length 10 temperature done
+seed 1 length 10 vibration done
+seed 1 length 20 temperature done
+seed 1 length 20 vibration done
+seed 1 length 40 temperature done
+seed 1 length 40 vibration done
+seed 2 length 10 temperature done
+seed 2 length 10 vibration done
+seed 2 length 20 temperature done
+seed 2 length 20 vibration done
+seed 2 length 40 temperature done
+seed 2 length 40 vibration done
+{
+  "chosen": {
+    "length": 40,
+    "methods": {
+      "Z-score": {
+        "structural": "mean",
+        "cutoff": 2.0
+      },
+      "Isolation Forest": {
+        "structural": "50",
+        "cutoff": 0.1
+      },
+      "Autoencoder": {
+        "structural": "3",
+        "cutoff": 90.0
+      }
+    }
+  },
+  "runtime_seconds": 56.1
+}

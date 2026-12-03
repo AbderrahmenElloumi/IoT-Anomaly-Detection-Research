@@ -1,0 +1,855 @@
+diff --git a/src/factorypulse/producer.py b/src/factorypulse/producer.py
+index de61b11..2c809f6 100644
+--- a/src/factorypulse/producer.py
++++ b/src/factorypulse/producer.py
+@@ -11,6 +11,10 @@ seed and count, so re-running a producer produces a byte-identical source
+ file, and the batch MERGE (spark/batch_ingest.py) is then idempotent by
+ construction.
+ 
++The same run writes the labels sidecar (one JSON line per injected event,
++see ``simulator.generate_labelled_events``) to MinIO under ``labels/``. Labels
++never go to Kafka, so the lake holds only contract events.
++
+ The Kafka/MinIO clients are imported lazily so this module (and its tests)
+ never need them on the host — they live in the producer image only.
+ """
+@@ -22,7 +26,7 @@ import os
+ import sys
+ from typing import Iterable
+ 
+-from .simulator import SimulatorConfig, generate_events
++from .simulator import add_config_arguments, config_from_args, generate_labelled_events
+ 
+ DEFAULT_TOPIC = "sensor-events"
+ DEFAULT_BOOTSTRAP = "localhost:9092"  # on the host; compose overrides via KAFKA_BOOTSTRAP
+@@ -48,6 +52,15 @@ def snapshot_object_key(seed: int, records_per_day: int) -> str:
+     return f"backfill/events-seed-{seed}-n{records_per_day}.jsonl"
+ 
+ 
++def labels_object_key(seed: int, records_per_day: int) -> str:
++    """Deterministic MinIO object key for the labels sidecar of a snapshot.
++
++    Not under ``backfill/``: the batch path ingests every ``backfill/*.jsonl``
++    as events, and labels are not events.
++    """
++    return f"labels/labels-seed-{seed}-n{records_per_day}.jsonl"
++
++
+ def publish_to_kafka(events: Iterable[dict], bootstrap: str, topic: str) -> int:
+     """Publish framed events to the topic; returns the record count."""
+     from kafka import KafkaProducer  # type: ignore[import-not-found]  # producer image only
+@@ -93,46 +106,42 @@ def main(argv=None) -> int:
+     parser = argparse.ArgumentParser(
+         description="FactoryPulse producer: simulator events → Kafka (and MinIO snapshot)"
+     )
+-    parser.add_argument("--records-per-day", type=int, default=SimulatorConfig.records_per_day)
+-    parser.add_argument("--seed", type=int, default=SimulatorConfig.seed)
+-    parser.add_argument("--anomaly-rate", type=float, default=SimulatorConfig.anomaly_rate)
+-    parser.add_argument("--spike-fraction", type=float, default=SimulatorConfig.spike_fraction)
+-    parser.add_argument("--sites", nargs="+", default=list(SimulatorConfig.sites))
+-    parser.add_argument("--machines-per-site", type=int, default=SimulatorConfig.machines_per_site)
++    add_config_arguments(parser)
+     parser.add_argument(
+         "--bootstrap", default=os.environ.get("KAFKA_BOOTSTRAP", DEFAULT_BOOTSTRAP)
+     )
+     parser.add_argument("--topic", default=os.environ.get("KAFKA_TOPIC", DEFAULT_TOPIC))
+     parser.add_argument(
+-        "--no-snapshot", action="store_true", help="skip the MinIO JSONL snapshot"
++        "--no-snapshot",
++        action="store_true",
++        help="skip the MinIO JSONL snapshot and its labels sidecar",
+     )
+     args = parser.parse_args(argv)
+ 
+-    config = SimulatorConfig(
+-        seed=args.seed,
+-        records_per_day=args.records_per_day,
+-        sites=tuple(args.sites),
+-        machines_per_site=args.machines_per_site,
+-        anomaly_rate=args.anomaly_rate,
+-        spike_fraction=args.spike_fraction,
+-    )
+-    events = list(generate_events(config))
++    pairs = list(generate_labelled_events(config_from_args(args)))
++    events = [event for event, _ in pairs]
++    labels = [label for _, label in pairs if label is not None]
+ 
++    # Only events go to Kafka: ground-truth labels never enter the data path.
+     sent = publish_to_kafka(events, args.bootstrap, args.topic)
+     print(f"producer: sent {sent} events -> kafka {args.bootstrap} topic={args.topic}")
+ 
+     if not args.no_snapshot:
+         bucket = os.environ.get("MINIO_BUCKET", "factorypulse")
+-        key = write_snapshot(
+-            events,
+-            bucket,
+-            snapshot_object_key(args.seed, args.records_per_day),
++        minio = dict(
+             endpoint=os.environ.get("MINIO_ENDPOINT", "localhost:9000"),
+             access_key=os.environ.get("MINIO_ACCESS_KEY", ""),
+             secret_key=os.environ.get("MINIO_SECRET_KEY", ""),
+             secure=os.environ.get("MINIO_SECURE", "false").lower() == "true",
+         )
++        key = write_snapshot(
++            events, bucket, snapshot_object_key(args.seed, args.records_per_day), **minio
++        )
+         print(f"producer: snapshot {key} -> minio bucket={bucket}")
++        key = write_snapshot(
++            labels, bucket, labels_object_key(args.seed, args.records_per_day), **minio
++        )
++        print(f"producer: {len(labels)} labels {key} -> minio bucket={bucket}")
+     return 0
+ 
+ 
+diff --git a/src/factorypulse/simulator.py b/src/factorypulse/simulator.py
+index 6d5c74e..10290e1 100644
+--- a/src/factorypulse/simulator.py
++++ b/src/factorypulse/simulator.py
+@@ -8,15 +8,30 @@ from the event index, never the wall clock — so two runs with the same
+ seed produce byte-identical output.
+ 
+ Every emitted value stays *inside* the physical range for its sensor, so
+-the ticket-01 validator accepts it; anomalies push readings outside the
+-narrow "nominal" operating window but never beyond physical limits.
++the ticket-01 validator accepts it; spikes and strong drift push readings
++outside the narrow "nominal" operating window but never beyond physical
++limits.
++
++Research additions (anomaly-detection experiment):
++
++- **Subtle drift**, a third anomaly kind. Readings keep the healthy daily
++  curve and noise, plus an offset that grows linearly from 0 to
++  ``SUBTLE_DRIFT_SHIFT_SD`` noise standard deviations, then are capped to the
++  nominal window. No single reading looks abnormal. Off by default
++  (``subtle_drift_fraction=0``), and then the output is byte-identical to
++  the simulator before this addition.
++- **Ground-truth labels**. ``generate_labelled_events`` yields each event
++  with a label for injected events (``None`` otherwise). Labels never enter
++  the event, so the event contract is unchanged; they travel as a separate
++  JSONL sidecar.
+ """
+ 
++import hashlib
+ import json
+ import math
+ import random
+ import uuid as _uuid
+-from dataclasses import dataclass
++from dataclasses import asdict, dataclass, replace
+ from datetime import datetime, timedelta, timezone
+ from typing import Iterator
+ 
+@@ -31,6 +46,23 @@ NOMINAL_WINDOWS = {
+     "humidity": (40.0, 70.0),
+ }
+ 
++# Standard deviation of the noise on a healthy reading, per sensor.
++NOMINAL_NOISE_SD = {
++    "temperature": 2.5,
++    "vibration": 0.25,
++    "pressure": 6.0,
++    "humidity": 4.0,
++}
++
++# Offset a subtle drift reaches at its last reading, in noise standard
++# deviations of its sensor.
++SUBTLE_DRIFT_SHIFT_SD = 2.0
++
++# Anomaly kinds, as written in the labels sidecar.
++SPIKE = "spike"
++STRONG_DRIFT = "strong_drift"
++SUBTLE_DRIFT = "subtle_drift"
++
+ # One simulated day worth of wall-clock span; the actual start-of-day is
+ # derived from the seed so different seeds see different first timestamps.
+ _DAY_SECONDS = 86400.0
+@@ -46,27 +78,59 @@ class SimulatorConfig:
+     records_per_day: int = 10_000
+     sites: tuple[str, ...] = ("site-a", "site-b")
+     machines_per_site: int = 4
+-    anomaly_rate: float = 0.03
+-    spike_fraction: float = 0.6  # of anomalies: 0.6 spikes, 0.4 drifts
+-    # drift length
++    anomaly_rate: float = 0.03  # chance that an anomaly starts at a free event
++    # Kind mix of anomalies. Spike below spike_fraction, subtle drift in the
++    # next subtle_drift_fraction, strong drift for the rest.
++    spike_fraction: float = 0.6
++    subtle_drift_fraction: float = 0.0
++    # Strong drift length: events *after* the first one.
+     drift_min_events: int = 20
+     drift_max_events: int = 40
++    # Subtle drift length: all its events, the first one included.
++    subtle_drift_min_events: int = 40
++    subtle_drift_max_events: int = 80
++
++    def __post_init__(self) -> None:
++        if not 0.0 <= self.spike_fraction <= 1.0:
++            raise ValueError("spike_fraction must be between 0 and 1")
++        # The small tolerance accepts sums such as 1/3 + 2/3 that float
++        # arithmetic puts a hair above 1.
++        if self.subtle_drift_fraction < 0.0 or self.spike_fraction + self.subtle_drift_fraction > 1.0 + 1e-9:
++            raise ValueError("need subtle_drift_fraction >= 0 and spike_fraction + subtle_drift_fraction <= 1")
++        if not 1 <= self.drift_min_events <= self.drift_max_events:
++            raise ValueError("need 1 <= drift_min_events <= drift_max_events")
++        if not 2 <= self.subtle_drift_min_events <= self.subtle_drift_max_events:
++            raise ValueError("need 2 <= subtle_drift_min_events <= subtle_drift_max_events")
+ 
+ 
+-@dataclass
+-class DriftState:
+-    """Immutable-ish state for an in-progress drift anomaly.
+-
+-    Uses a dataclass to avoid Primitive Obsession — fields are explicit
+-    and type-checked rather than hidden in a generic dict.
+-    """
++@dataclass(frozen=True)
++class Anomaly:
++    """An injected anomaly at one of its events: its kind, where it runs,
++    and how far along it is. Multi-event anomalies (drifts) carry it from
++    one event to the next."""
+ 
++    kind: str
++    anomaly_id: int
+     machine_id: str
+     site_id: str
+     sensor: str
+-    value: float
+-    step: float
+-    left: int
++    length: int  # events in the whole anomaly
++    position: int = 0  # 0-based index of the current event
++    value: float = 0.0  # strong drift: current reading
++    step: float = 0.0  # strong drift: rise per event
++    shift: float = 0.0  # subtle drift: offset reached at the last event
++
++    @property
++    def ends_here(self) -> bool:
++        return self.position == self.length - 1
++
++
++def run_id(config: SimulatorConfig) -> str:
++    """Name of a simulator run: readable seed and volume, plus a short hash
++    of every setting so two runs with different settings never share it."""
++    settings = json.dumps(asdict(config), sort_keys=True)
++    digest = hashlib.sha256(settings.encode("utf-8")).hexdigest()[:8]
++    return f"seed{config.seed}-n{config.records_per_day}-{digest}"
+ 
+ 
+ def generate_events(config: SimulatorConfig) -> Iterator[dict]:
+@@ -74,50 +138,74 @@ def generate_events(config: SimulatorConfig) -> Iterator[dict]:
+ 
+     Deterministic for a fixed config (same seed ⇒ identical output).
+     """
++    for event, _ in generate_labelled_events(config):
++        yield event
++
++
++def generate_labelled_events(config: SimulatorConfig) -> Iterator[tuple[dict, dict | None]]:
++    """Yield ``(event, label)`` for every event of ``generate_events``.
++
++    ``label`` is ``None`` for a healthy event. For an injected event it is
++    ``{run_id, event_id, anomaly_kind, anomaly_id, position, length}``:
++    which run, which event, which kind, which anomaly (numbered from 0 in
++    stream order) and the event's place in that anomaly.
++    """
+     rng = random.Random(config.seed)
++    name = run_id(config)
+     machines = [
+         (f"{site}-machine-{i:02d}", site)
+         for site in config.sites
+         for i in range(1, config.machines_per_site + 1)
+     ]
+ 
+-    drift: DriftState | None = None
++    active: Anomaly | None = None
++    next_anomaly_id = 0
+     for idx in range(config.records_per_day):
+         ts = _timestamp(idx, config)
+         hour = ts.hour + ts.minute / 60.0
+ 
+-        if drift is not None:
+-            machine_id, site_id = drift.machine_id, drift.site_id
+-            sensor = drift.sensor
+-            # Create a new DriftState with updated values (immutable-ish pattern)
+-            drift = DriftState(
+-                machine_id=drift.machine_id,
+-                site_id=drift.site_id,
+-                sensor=drift.sensor,
+-                value=drift.value + drift.step,
+-                step=drift.step,
+-                left=drift.left - 1,
+-            )
+-            value = drift.value
+-            status = "critical"
+-            if drift.left == 0:
+-                drift = None
++        if active is not None:
++            current = replace(active, position=active.position + 1, value=active.value + active.step)
++            machine_id, site_id, sensor = current.machine_id, current.site_id, current.sensor
++            if current.kind == STRONG_DRIFT:
++                value = current.value
++            else:
++                offset = current.shift * current.position / (current.length - 1)
++                value = _nominal_value(sensor, hour, rng, offset=offset)
+         else:
+             machine_id, site_id = rng.choice(machines)
+             sensor = rng.choice(SENSOR_TYPES)
+             roll = rng.random()
+             if roll < config.anomaly_rate:
+-                if rng.random() < config.spike_fraction:
++                kind_roll = rng.random()
++                where = (next_anomaly_id, machine_id, site_id, sensor)
++                if kind_roll < config.spike_fraction:
+                     value = _spike_value(sensor, rng)
+-                    status = "critical"
++                    current = Anomaly(SPIKE, *where, length=1)
++                elif kind_roll < config.spike_fraction + config.subtle_drift_fraction:
++                    value, current = _start_subtle_drift(*where, hour, rng, config)
+                 else:
+-                    value, drift = _start_drift(machine_id, site_id, sensor, rng, config)
+-                    status = "critical"
++                    value, current = _start_drift(*where, rng, config)
++                next_anomaly_id += 1
+             else:
+                 value = _nominal_value(sensor, hour, rng)
+-                status = "nominal"
++                current = None
+ 
+-        yield _event(machine_id, site_id, sensor, value, unit=SENSOR_UNITS[sensor], status=status, ts=ts, rng=rng)
++        status = "nominal" if current is None else "critical"
++        event = _event(machine_id, site_id, sensor, value, unit=SENSOR_UNITS[sensor], status=status, ts=ts, rng=rng)
++        yield event, None if current is None else _label(name, event, current)
++        active = None if current is None or current.ends_here else current
++
++
++def _label(name: str, event: dict, anomaly: Anomaly) -> dict:
++    return {
++        "run_id": name,
++        "event_id": event["event_id"],
++        "anomaly_kind": anomaly.kind,
++        "anomaly_id": anomaly.anomaly_id,
++        "position": anomaly.position,
++        "length": anomaly.length,
++    }
+ 
+ 
+ def _timestamp(idx: int, config: SimulatorConfig) -> datetime:
+@@ -142,20 +230,22 @@ def _event(machine_id, site_id, sensor, value, unit, status, ts, rng) -> dict:
+     }
+ 
+ 
+-def _nominal_value(sensor: str, hour: float, rng: random.Random) -> float:
+-    """Realistic healthy reading for a sensor at a given UTC hour."""
++def _nominal_value(sensor: str, hour: float, rng: random.Random, offset: float = 0.0) -> float:
++    """Realistic healthy reading for a sensor at a given UTC hour, plus an
++    optional ``offset`` (subtle drift), capped to the nominal window."""
++    sd = NOMINAL_NOISE_SD[sensor]
+     if sensor == "temperature":
+         base = 70.0 + 6.0 * math.sin((hour - 9) / 24.0 * 2 * math.pi)
+-        value = rng.gauss(base, 2.5)
++        value = rng.gauss(base, sd)
+     elif sensor == "vibration":
+         base = 1.1 + 0.2 * math.sin((hour - 7) / 24.0 * 2 * math.pi)
+-        value = rng.gauss(base, 0.25)
++        value = rng.gauss(base, sd)
+     elif sensor == "pressure":
+-        value = rng.gauss(85.0, 6.0)
++        value = rng.gauss(85.0, sd)
+     else:  # humidity
+-        value = rng.gauss(55.0, 4.0)
++        value = rng.gauss(55.0, sd)
+     low, high = NOMINAL_WINDOWS[sensor]
+-    return min(high, max(low, value))
++    return min(high, max(low, value + offset))
+ 
+ 
+ def _spike_value(sensor: str, rng: random.Random) -> float:
+@@ -166,11 +256,11 @@ def _spike_value(sensor: str, rng: random.Random) -> float:
+     return rng.uniform(high * 1.02, phys_high * 0.98)
+ 
+ 
+-def _start_drift(machine_id, site_id, sensor, rng, config) -> tuple[float, DriftState]:
+-    """Begin a drift: start near nominal, then climb toward the physical
+-    ceiling over ``drift_min..max`` consecutive events on the same
+-    machine+sensor. Returns the first value and the drift state
+-    consumed by the generator loop."""
++def _start_drift(anomaly_id, machine_id, site_id, sensor, rng, config) -> tuple[float, Anomaly]:
++    """Begin a strong drift: start near nominal, then climb toward the
++    physical ceiling over ``drift_min..max`` more consecutive events on the
++    same machine+sensor. Returns the first value and the anomaly state
++    carried by the generator loop."""
+     low, high = NOMINAL_WINDOWS[sensor]
+     _, phys_high = SENSOR_RANGES[sensor]
+     # The first drift sample deliberately stays inside the nominal window:
+@@ -182,43 +272,85 @@ def _start_drift(machine_id, site_id, sensor, rng, config) -> tuple[float, Drift
+     target = rng.uniform(phys_high * 0.9, phys_high * 0.98)
+     left = rng.randint(config.drift_min_events, config.drift_max_events)
+     step = (target - start) / left
+-    return start, DriftState(
+-        machine_id=machine_id,
+-        site_id=site_id,
+-        sensor=sensor,
+-        value=start,
+-        step=step,
+-        left=left,
++    return start, Anomaly(
++        STRONG_DRIFT, anomaly_id, machine_id, site_id, sensor, length=1 + left, value=start, step=step
+     )
+ 
+ 
+-def main(argv=None) -> None:
+-    """CLI entry point: `python -m factorypulse.simulator`.
++def _start_subtle_drift(anomaly_id, machine_id, site_id, sensor, hour, rng, config) -> tuple[float, Anomaly]:
++    """Begin a subtle drift over ``subtle_drift_min..max`` consecutive events
++    on the same machine+sensor. Each reading is a healthy reading plus an
++    offset growing linearly from 0 (this first event) to
++    ``SUBTLE_DRIFT_SHIFT_SD`` noise standard deviations (the last event),
++    capped to the nominal window. Every event is flagged critical, like the
++    other kinds, so ``status`` keeps meaning "injected"."""
++    length = rng.randint(config.subtle_drift_min_events, config.subtle_drift_max_events)
++    shift = SUBTLE_DRIFT_SHIFT_SD * NOMINAL_NOISE_SD[sensor]
++    value = _nominal_value(sensor, hour, rng)
++    return value, Anomaly(SUBTLE_DRIFT, anomaly_id, machine_id, site_id, sensor, length=length, shift=shift)
+ 
+-    Emits JSON Lines (one event per line) to stdout by default.
+-    """
+-    import argparse
+ 
+-    parser = argparse.ArgumentParser(description="FactoryPulse sensor event simulator")
++def add_config_arguments(parser) -> None:
++    """Add one flag per ``SimulatorConfig`` setting (shared with the producer)."""
+     parser.add_argument("--records-per-day", type=int, default=SimulatorConfig.records_per_day)
+     parser.add_argument("--seed", type=int, default=SimulatorConfig.seed)
+     parser.add_argument("--anomaly-rate", type=float, default=SimulatorConfig.anomaly_rate)
+     parser.add_argument("--spike-fraction", type=float, default=SimulatorConfig.spike_fraction)
++    parser.add_argument(
++        "--subtle-drift-fraction", type=float, default=SimulatorConfig.subtle_drift_fraction
++    )
++    parser.add_argument("--drift-min-events", type=int, default=SimulatorConfig.drift_min_events)
++    parser.add_argument("--drift-max-events", type=int, default=SimulatorConfig.drift_max_events)
++    parser.add_argument(
++        "--subtle-drift-min-events", type=int, default=SimulatorConfig.subtle_drift_min_events
++    )
++    parser.add_argument(
++        "--subtle-drift-max-events", type=int, default=SimulatorConfig.subtle_drift_max_events
++    )
+     parser.add_argument("--sites", nargs="+", default=list(SimulatorConfig.sites))
+     parser.add_argument("--machines-per-site", type=int, default=SimulatorConfig.machines_per_site)
+-    args = parser.parse_args(argv)
+ 
+-    config = SimulatorConfig(
++
++def config_from_args(args) -> SimulatorConfig:
++    """Build the config from flags added by ``add_config_arguments``."""
++    return SimulatorConfig(
+         seed=args.seed,
+         records_per_day=args.records_per_day,
+         sites=tuple(args.sites),
+         machines_per_site=args.machines_per_site,
+         anomaly_rate=args.anomaly_rate,
+         spike_fraction=args.spike_fraction,
++        subtle_drift_fraction=args.subtle_drift_fraction,
++        drift_min_events=args.drift_min_events,
++        drift_max_events=args.drift_max_events,
++        subtle_drift_min_events=args.subtle_drift_min_events,
++        subtle_drift_max_events=args.subtle_drift_max_events,
+     )
+-    for event in generate_events(config):
++
++
++def main(argv=None) -> None:
++    """CLI entry point: `python -m factorypulse.simulator`.
++
++    Emits JSON Lines (one event per line) to stdout. With ``--labels-out
++    PATH`` it also writes the labels sidecar there: one JSON line per
++    injected event.
++    """
++    import argparse
++
++    parser = argparse.ArgumentParser(description="FactoryPulse sensor event simulator")
++    add_config_arguments(parser)
++    parser.add_argument("--labels-out", help="write the labels sidecar (JSONL) to this path")
++    args = parser.parse_args(argv)
++
++    labels = []
++    for event, label in generate_labelled_events(config_from_args(args)):
+         print(json.dumps(event))
++        if label is not None:
++            labels.append(label)
++    if args.labels_out:
++        with open(args.labels_out, "w", encoding="utf-8", newline="") as out:
++            out.writelines(json.dumps(label) + "\n" for label in labels)
+ 
+ 
+ if __name__ == "__main__":
+-    main()
+\ No newline at end of file
++    main()
+diff --git a/tests/test_producer.py b/tests/test_producer.py
+index f9ee2f1..9b88105 100644
+--- a/tests/test_producer.py
++++ b/tests/test_producer.py
+@@ -12,8 +12,10 @@ import json
+ 
+ import pytest
+ 
++from factorypulse import producer
+ from factorypulse.contract import EVENT_FIELDS
+-from factorypulse.producer import events_to_records
++from factorypulse.producer import events_to_records, labels_object_key, snapshot_object_key
++from factorypulse.simulator import SimulatorConfig, generate_labelled_events
+ 
+ 
+ @pytest.fixture
+@@ -69,4 +71,49 @@ def test_values_are_utf8_json_bytes(events):
+     for key, value in events_to_records(events):
+         assert isinstance(key, bytes) and isinstance(value, bytes)
+         # round-trips cleanly through a decode(utf-8) → loads
+-        json.loads(value.decode("utf-8"))
+\ No newline at end of file
++        json.loads(value.decode("utf-8"))
++
++
++# --- labels sidecar beside the snapshot (research branch) ---
++
++
++def test_labels_object_key_mirrors_the_snapshot_key_outside_backfill():
++    # The batch path ingests every backfill/*.jsonl as events, so labels
++    # must live under another prefix.
++    assert labels_object_key(42, 10000) == "labels/labels-seed-42-n10000.jsonl"
++    assert snapshot_object_key(42, 10000) == "backfill/events-seed-42-n10000.jsonl"
++    assert not labels_object_key(42, 10000).startswith("backfill/")
++
++
++def test_producer_sends_only_contract_events_and_writes_labels(monkeypatch):
++    sent, written = [], {}
++    monkeypatch.setattr(
++        producer, "publish_to_kafka", lambda events, bootstrap, topic: len(sent.extend(events) or sent)
++    )
++
++    def fake_write(rows, bucket, object_key, **_):
++        written[object_key] = list(rows)
++        return object_key
++
++    monkeypatch.setattr(producer, "write_snapshot", fake_write)
++    argv = ["--records-per-day", "3000", "--seed", "5", "--anomaly-rate", "0.02",
++            "--subtle-drift-fraction", "0.3"]
++    assert producer.main(argv) == 0
++
++    config = SimulatorConfig(records_per_day=3000, seed=5, anomaly_rate=0.02, subtle_drift_fraction=0.3)
++    pairs = list(generate_labelled_events(config))
++    events = [event for event, _ in pairs]
++    assert sent == events
++    assert all(tuple(event) == tuple(EVENT_FIELDS) for event in sent)
++    assert written == {
++        "backfill/events-seed-5-n3000.jsonl": events,
++        "labels/labels-seed-5-n3000.jsonl": [label for _, label in pairs if label is not None],
++    }
++
++
++def test_no_snapshot_flag_skips_events_and_labels(monkeypatch):
++    monkeypatch.setattr(producer, "publish_to_kafka", lambda events, bootstrap, topic: 0)
++    calls = []
++    monkeypatch.setattr(producer, "write_snapshot", lambda *args, **kwargs: calls.append(args))
++    assert producer.main(["--records-per-day", "200", "--no-snapshot"]) == 0
++    assert calls == []
+\ No newline at end of file
+diff --git a/tests/test_simulator_research.py b/tests/test_simulator_research.py
+new file mode 100644
+index 0000000..e8a947d
+--- /dev/null
++++ b/tests/test_simulator_research.py
+@@ -0,0 +1,293 @@
++"""Tests for the research additions to the simulator.
++
++The research branch adds three things for an anomaly-detection experiment:
++a ground-truth label stream next to the events (the labels sidecar), a third
++anomaly kind (subtle drift, which stays inside the nominal window), and the
++settings that give a low anomaly share. The event contract does not change,
++and with default settings the simulator output stays byte-identical.
++"""
++
++import argparse
++import hashlib
++import json
++from collections import defaultdict
++
++import pytest
++
++from factorypulse.contract import EVENT_FIELDS
++from factorypulse.simulator import (
++    NOMINAL_NOISE_SD,
++    NOMINAL_WINDOWS,
++    SUBTLE_DRIFT_SHIFT_SD,
++    SimulatorConfig,
++    add_config_arguments,
++    config_from_args,
++    generate_events,
++    generate_labelled_events,
++    main,
++    run_id,
++)
++from factorypulse.validator import validate_event
++
++LABEL_FIELDS = ("run_id", "event_id", "anomaly_kind", "anomaly_id", "position", "length")
++
++# Settings agreed for the research runs: equal thirds of the three kinds.
++RESEARCH = dict(anomaly_rate=0.0015, spike_fraction=1 / 3, subtle_drift_fraction=1 / 3)
++
++ONLY_SUBTLE = dict(anomaly_rate=0.02, spike_fraction=0.0, subtle_drift_fraction=1.0)
++
++
++def _digest(events):
++    return hashlib.sha256("".join(json.dumps(e) + "\n" for e in events).encode()).hexdigest()
++
++
++def _labelled(config):
++    return list(generate_labelled_events(config))
++
++
++def _anomalies(pairs):
++    """Group (stream index, event, label) by anomaly_id, in stream order."""
++    groups = defaultdict(list)
++    for idx, (event, label) in enumerate(pairs):
++        if label is not None:
++            groups[label["anomaly_id"]].append((idx, event, label))
++    return groups
++
++
++def _complete(members):
++    """True if the anomaly ended before the simulated day did."""
++    last = members[-1][2]
++    return last["position"] == last["length"] - 1
++
++
++# --- default output is unchanged ---
++
++
++@pytest.mark.parametrize(
++    "config, digest",
++    [
++        (
++            SimulatorConfig(records_per_day=5000),
++            "84d745678451d5ffd4ffdaee2bbbffd17b82bcde7bf943dba3a488902694728e",
++        ),
++        (
++            SimulatorConfig(records_per_day=5000, seed=3, anomaly_rate=0.05, spike_fraction=0.3),
++            "69f64e396eca71c3bd843b0fc85752e1a8bbedc477041cb313001f0baf144524",
++        ),
++    ],
++)
++def test_output_without_subtle_drift_is_unchanged(config, digest):
++    # Digests were taken from the simulator before the research changes.
++    assert _digest(generate_events(config)) == digest
++
++
++def test_generate_events_yields_the_events_of_the_labelled_stream():
++    config = SimulatorConfig(records_per_day=3000, seed=5, **RESEARCH)
++    assert list(generate_events(config)) == [event for event, _ in _labelled(config)]
++
++
++def test_events_keep_exactly_the_contract_fields():
++    config = SimulatorConfig(
++        records_per_day=3000, seed=5, anomaly_rate=0.05, subtle_drift_fraction=0.4
++    )
++    for event, _ in _labelled(config):
++        assert tuple(event) == tuple(EVENT_FIELDS)
++        assert validate_event(event) == []
++
++
++# --- labels sidecar ---
++
++
++def test_every_injected_event_has_a_label_and_no_other_event_has_one():
++    config = SimulatorConfig(records_per_day=3000, seed=5, anomaly_rate=0.03, subtle_drift_fraction=0.3)
++    for event, label in _labelled(config):
++        assert (label is not None) == (event["status"] == "critical")
++
++
++def test_label_fields_and_values():
++    config = SimulatorConfig(records_per_day=3000, seed=5, anomaly_rate=0.02, subtle_drift_fraction=0.3)
++    labelled = [(event, label) for event, label in _labelled(config) if label is not None]
++    assert labelled
++    for event, label in labelled:
++        assert tuple(label) == LABEL_FIELDS
++        assert label["run_id"] == run_id(config)
++        assert label["event_id"] == event["event_id"]
++        assert label["anomaly_kind"] in ("spike", "strong_drift", "subtle_drift")
++        assert 0 <= label["position"] < label["length"]
++
++
++def test_run_id_names_the_simulator_run():
++    config = SimulatorConfig(seed=42, records_per_day=5000)
++    assert run_id(config) == run_id(SimulatorConfig(seed=42, records_per_day=5000))
++    assert run_id(config).startswith("seed42-n5000-")
++    assert run_id(config) != run_id(
++        SimulatorConfig(seed=42, records_per_day=5000, anomaly_rate=0.01)
++    )
++
++
++def test_anomaly_ids_count_up_from_zero_in_stream_order():
++    config = SimulatorConfig(records_per_day=4000, seed=11, anomaly_rate=0.02, subtle_drift_fraction=0.3)
++    groups = _anomalies(_labelled(config))
++    assert sorted(groups) == list(range(len(groups)))
++    firsts = [groups[i][0][0] for i in sorted(groups)]
++    assert firsts == sorted(firsts)
++
++
++def test_each_anomaly_is_one_unbroken_run_on_one_machine_and_sensor():
++    config = SimulatorConfig(records_per_day=6000, seed=11, anomaly_rate=0.02, subtle_drift_fraction=0.3)
++    for members in _anomalies(_labelled(config)).values():
++        indices = [idx for idx, _, _ in members]
++        assert indices == list(range(indices[0], indices[0] + len(members)))
++        assert [label["position"] for _, _, label in members] == list(range(len(members)))
++        assert len({label["length"] for _, _, label in members}) == 1
++        assert len({(e["machine_id"], e["sensor_type"]) for _, e, _ in members}) == 1
++        assert len({label["anomaly_kind"] for _, _, label in members}) == 1
++        if _complete(members):
++            assert members[0][2]["length"] == len(members)
++
++
++def test_spikes_are_labelled_as_one_event_anomalies():
++    config = SimulatorConfig(records_per_day=5000, seed=7, anomaly_rate=0.05, spike_fraction=1.0)
++    groups = _anomalies(_labelled(config))
++    assert groups
++    for members in groups.values():
++        assert [label["anomaly_kind"] for _, _, label in members] == ["spike"]
++        assert members[0][2]["length"] == 1
++
++
++def test_strong_drift_is_labelled_with_its_full_length():
++    config = SimulatorConfig(records_per_day=6000, seed=3, anomaly_rate=0.04, spike_fraction=0.0)
++    complete = [m for m in _anomalies(_labelled(config)).values() if _complete(m)]
++    assert complete
++    for members in complete:
++        assert {label["anomaly_kind"] for _, _, label in members} == {"strong_drift"}
++        # The first event plus drift_min..max_events continuation events.
++        assert 21 <= len(members) <= 41
++
++
++# --- subtle drift ---
++
++
++def test_subtle_drift_stays_inside_the_nominal_window():
++    config = SimulatorConfig(records_per_day=8000, seed=13, **ONLY_SUBTLE)
++    labelled = [(event, label) for event, label in _labelled(config) if label is not None]
++    assert labelled
++    for event, label in labelled:
++        assert label["anomaly_kind"] == "subtle_drift"
++        assert event["status"] == "critical"
++        low, high = NOMINAL_WINDOWS[event["sensor_type"]]
++        assert low <= event["value"] <= high
++
++
++def test_subtle_drift_lasts_forty_to_eighty_readings():
++    config = SimulatorConfig(records_per_day=8000, seed=13, **ONLY_SUBTLE)
++    lengths = {m[0][2]["length"] for m in _anomalies(_labelled(config)).values()}
++    assert lengths
++    assert all(40 <= n <= 80 for n in lengths)
++
++
++def test_subtle_drift_rises_slowly_and_keeps_its_noise():
++    # Readings keep the healthy noise, and an offset grows from 0 to
++    # SUBTLE_DRIFT_SHIFT_SD noise standard deviations over the run. Vibration
++    # rarely reaches the top of its nominal window, so the cap hides little
++    # of the rise.
++    config = SimulatorConfig(
++        records_per_day=60_000, seed=17, anomaly_rate=0.01, spike_fraction=0.0, subtle_drift_fraction=1.0
++    )
++    sd = NOMINAL_NOISE_SD["vibration"]
++    rises, spreads = [], []
++    for members in _anomalies(_labelled(config)).values():
++        if members[0][1]["sensor_type"] != "vibration" or not _complete(members):
++            continue
++        values = [e["value"] for _, e, _ in members]
++        quarter = len(values) // 4
++        first, last = values[:quarter], values[-quarter:]
++        first_mean = sum(first) / quarter
++        rises.append(sum(last) / quarter - first_mean)
++        spreads.append((sum((v - first_mean) ** 2 for v in first) / quarter) ** 0.5)
++    assert len(rises) >= 20
++    # Between the centres of the first and last quarters the offset grows by
++    # about 0.75 of the full shift.
++    mean_rise = sum(rises) / len(rises)
++    assert 0.5 * SUBTLE_DRIFT_SHIFT_SD * sd < mean_rise < SUBTLE_DRIFT_SHIFT_SD * sd
++    # Not a smooth ramp: the noise of a healthy reading is still there.
++    assert sum(spreads) / len(spreads) > 0.6 * sd
++
++
++# --- anomaly share ---
++
++
++def test_all_three_kinds_appear_with_the_research_mix():
++    config = SimulatorConfig(records_per_day=40_000, seed=1, **RESEARCH)
++    kinds = {label["anomaly_kind"] for _, label in _labelled(config) if label is not None}
++    assert kinds == {"spike", "strong_drift", "subtle_drift"}
++
++
++def test_research_setting_makes_five_to_ten_percent_of_blocks_anomalous():
++    # Cut each machine's temperature and vibration readings into back-to-back
++    # blocks of 20 consecutive readings. A block is anomalous if it holds at
++    # least one injected event. The experiment's target is 5 to 10 percent.
++    config = SimulatorConfig(records_per_day=400_000, seed=42, **RESEARCH)
++    series = defaultdict(list)
++    for event, label in generate_labelled_events(config):
++        if event["sensor_type"] in ("temperature", "vibration"):
++            series[(event["machine_id"], event["sensor_type"])].append(label is not None)
++    total = anomalous = 0
++    for flags in series.values():
++        for start in range(0, len(flags) - 19, 20):
++            total += 1
++            anomalous += any(flags[start : start + 20])
++    assert 0.05 <= anomalous / total <= 0.10
++
++
++@pytest.mark.parametrize(
++    "overrides",
++    [
++        dict(spike_fraction=0.7, subtle_drift_fraction=0.4),
++        dict(subtle_drift_fraction=-0.1),
++        dict(subtle_drift_min_events=1, subtle_drift_max_events=10),
++        dict(subtle_drift_min_events=50, subtle_drift_max_events=40),
++    ],
++)
++def test_invalid_anomaly_settings_are_rejected(overrides):
++    with pytest.raises(ValueError):
++        SimulatorConfig(**overrides)
++
++
++# --- command line ---
++
++
++def test_cli_flags_reach_the_config():
++    parser = argparse.ArgumentParser()
++    add_config_arguments(parser)
++    args = parser.parse_args(
++        [
++            "--seed", "3", "--records-per-day", "900", "--anomaly-rate", "0.002",
++            "--spike-fraction", "0.3", "--subtle-drift-fraction", "0.3",
++            "--drift-min-events", "10", "--drift-max-events", "15",
++            "--subtle-drift-min-events", "30", "--subtle-drift-max-events", "60",
++            "--sites", "s1", "--machines-per-site", "2",
++        ]
++    )
++    assert config_from_args(args) == SimulatorConfig(
++        seed=3, records_per_day=900, anomaly_rate=0.002, spike_fraction=0.3,
++        subtle_drift_fraction=0.3, drift_min_events=10, drift_max_events=15,
++        subtle_drift_min_events=30, subtle_drift_max_events=60,
++        sites=("s1",), machines_per_site=2,
++    )
++
++
++def test_cli_writes_labels_beside_the_event_stream(tmp_path, capsys):
++    labels_path = tmp_path / "labels.jsonl"
++    main(
++        [
++            "--records-per-day", "3000", "--seed", "5", "--anomaly-rate", "0.02",
++            "--subtle-drift-fraction", "0.3", "--labels-out", str(labels_path),
++        ]
++    )
++    config = SimulatorConfig(records_per_day=3000, seed=5, anomaly_rate=0.02, subtle_drift_fraction=0.3)
++    pairs = _labelled(config)
++    printed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
++    assert printed == [event for event, _ in pairs]
++    written = [json.loads(line) for line in labels_path.read_text(encoding="utf-8").splitlines()]
++    assert written == [label for _, label in pairs if label is not None]

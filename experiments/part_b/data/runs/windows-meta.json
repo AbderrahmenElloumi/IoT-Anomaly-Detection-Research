@@ -1,0 +1,89 @@
+{
+  "seeds": {
+    "0": {
+      "labels_file": "labels-seed-0-n400000.jsonl",
+      "readings_temperature_vibration": 200160,
+      "readings_in_ts_ties_within_stream": 29546,
+      "labelled_readings": 8746,
+      "windows": {
+        "10": {
+          "windows": 20010,
+          "rows_with_nan_feature": 0
+        },
+        "20": {
+          "windows": 10000,
+          "rows_with_nan_feature": 0
+        },
+        "40": {
+          "windows": 4993,
+          "rows_with_nan_feature": 0
+        }
+      }
+    },
+    "1": {
+      "labels_file": "labels-seed-1-n400000.jsonl",
+      "readings_temperature_vibration": 199330,
+      "readings_in_ts_ties_within_stream": 29796,
+      "labelled_readings": 8924,
+      "windows": {
+        "10": {
+          "windows": 19926,
+          "rows_with_nan_feature": 0
+        },
+        "20": {
+          "windows": 9962,
+          "rows_with_nan_feature": 0
+        },
+        "40": {
+          "windows": 4979,
+          "rows_with_nan_feature": 0
+        }
+      }
+    },
+    "2": {
+      "labels_file": "labels-seed-2-n400000.jsonl",
+      "readings_temperature_vibration": 199003,
+      "readings_in_ts_ties_within_stream": 28999,
+      "labelled_readings": 7949,
+      "windows": {
+        "10": {
+          "windows": 19893,
+          "rows_with_nan_feature": 0
+        },
+        "20": {
+          "windows": 9944,
+          "rows_with_nan_feature": 0
+        },
+        "40": {
+          "windows": 4966,
+          "rows_with_nan_feature": 0
+        }
+      }
+    }
+  },
+  "features": [
+    "mean",
+    "sd",
+    "rms",
+    "skewness",
+    "kurtosis",
+    "crest",
+    "form",
+    "max",
+    "min"
+  ],
+  "sensors": [
+    "temperature",
+    "vibration"
+  ],
+  "environment": {
+    "python": "3.11.18",
+    "numpy": "2.1.3",
+    "pandas": "2.2.3",
+    "scipy": "1.14.1",
+    "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "processor": "",
+    "container_limits": "2 CPUs, 2 GB RAM (docker run --cpus=2 --memory=2g)"
+  }
+}
